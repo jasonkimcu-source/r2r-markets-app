@@ -1,0 +1,357 @@
+# R2R Markets v1.3
+# Save at .github/workflows/markets-data.yml in the new repository.
+# Settings > Pages > Build and deployment > Source: GitHub Actions.
+# Upload index.html, apple-touch-icon.png, icon-192.png, icon-512.png,
+# and manifest.webmanifest to the repository root before the first run.
+name: R2R Markets — Data & Pages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - apple-touch-icon.png
+      - icon-192.png
+      - icon-512.png
+      - manifest.webmanifest
+      - .github/workflows/markets-data.yml
+  schedule:
+    - cron: "17,47 * * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: r2r-markets-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install market data tools
+        run: python -m pip install --disable-pip-version-check "yfinance>=0.2.54,<2" "pandas>=2,<4" "requests>=2,<3"
+      - name: Collect market snapshots
+        run: |
+          mkdir -p public
+          cp index.html manifest.webmanifest apple-touch-icon.png icon-192.png icon-512.png public/
+          python - <<'PY'
+          import datetime as dt
+          import io
+          import json
+          import math
+          import os
+          import sys
+          import time
+          import requests
+          import pandas as pd
+          import yfinance as yf
+
+          UTC = dt.timezone.utc
+          NOW = dt.datetime.now(UTC)
+          START = NOW.date() - dt.timedelta(days=1500)
+          TICKERS = {"VOO":"VOO","VXUS":"VXUS","SCHD":"SCHD","VBIL":"VBIL",
+                     "BTC":"BTC-USD","ETH":"ETH-USD"}
+          METALS = {"Gold":("xauusd","XAU"),"Silver":("xagusd","XAG")}
+          HEADERS={"Accept":"application/json","User-Agent":"R2R Markets personal dashboard"}
+
+          def finite(x):
+              try:
+                  return math.isfinite(float(x)) and float(x)>0
+              except (ValueError,TypeError):
+                  return False
+
+          def records(series):
+              values={pd.Timestamp(i):float(v) for i,v in series.items()
+                      if not pd.isna(i) and finite(v)}
+              return sorted(values.items(),key=lambda a:a[0])
+
+          def as_iso(ts):
+              return pd.Timestamp(ts).isoformat()
+
+          def downsample(points,limit=100):
+              if len(points)<=limit:
+                  return points
+              return [points[round(i*(len(points)-1)/(limit-1))] for i in range(limit)]
+
+          def period_record(base,current,points):
+              if not finite(base) or not finite(current) or len(points)<2:
+                  return None
+              return {"change":round(current-base,8),
+                      "percent":round((current/base-1)*100,8),
+                      "points":[round(float(x),8) for x in downsample(points)]}
+
+          def snapshot(daily,intraday,source,quote_type):
+              daily=sorted(daily,key=lambda v:v[0])
+              intraday=sorted(intraday,key=lambda v:v[0])
+              if not daily and not intraday:
+                  raise ValueError("No valid market observations")
+              if intraday and (not daily or intraday[-1][0].date()>=daily[-1][0].date()):
+                  latest,current=intraday[-1]
+                  current_day=latest.date()
+                  session=[p for t,p in intraday if t.date()==current_day]
+              else:
+                  latest,current=daily[-1]
+                  current_day=latest.date()
+                  session=[current]
+                  quote_type="Daily close"
+              prior=[(t,p) for t,p in daily if t.date()<current_day]
+              result={}
+              if prior:
+                  last_close=prior[-1][1]
+                  day=period_record(last_close,current,[last_close]+session)
+                  if day:
+                      result["1D"]=day
+              targets={
+                  "1W":current_day-dt.timedelta(days=7),
+                  "1M":(pd.Timestamp(current_day)-pd.DateOffset(months=1)).date(),
+                  "3M":(pd.Timestamp(current_day)-pd.DateOffset(months=3)).date(),
+                  "6M":(pd.Timestamp(current_day)-pd.DateOffset(months=6)).date(),
+                  "YTD":dt.date(current_day.year-1,12,31),
+                  "1Y":(pd.Timestamp(current_day)-pd.DateOffset(years=1)).date(),
+                  "3Y":(pd.Timestamp(current_day)-pd.DateOffset(years=3)).date()
+              }
+              for name,cutoff in targets.items():
+                  candidates=[(t,p) for t,p in daily if t.date()<=cutoff]
+                  if not candidates:
+                      continue
+                  start,base=candidates[-1]
+                  # Do not insert a made-up return if data never reached this period.
+                  # A close up to ten calendar days before a cutoff permits holidays.
+                  if (cutoff-start.date()).days>10:
+                      continue
+                  points=[base]+[p for t,p in daily if start.date()<t.date()<current_day]+[current]
+                  item=period_record(base,current,points)
+                  if item:
+                      result[name]=item
+              return {"price":round(current,8),"asOf":as_iso(latest),"source":source,
+                      "quoteType":quote_type,"periods":result}
+
+          def yahoo(ticker):
+              obj=yf.Ticker(ticker)
+              daily_df=obj.history(start=START.isoformat(),interval="1d",auto_adjust=False,
+                                   prepost=False,raise_errors=True,timeout=20)
+              daily=records(daily_df["Close"])
+              if len(daily)<2:
+                  raise ValueError("Insufficient Yahoo history")
+              intraday=[]
+              try:
+                  frame=obj.history(period="5d",interval="5m",auto_adjust=False,
+                                    prepost=False,raise_errors=True,timeout=20)
+                  intraday=records(frame["Close"])
+              except Exception:
+                  pass
+              return snapshot(daily,intraday,"Yahoo Finance","5-minute observation" if intraday else "Daily close")
+
+          def stooq(ticker):
+              r=requests.get("https://stooq.com/q/d/l/",params={"s":ticker,
+                  "d1":START.strftime("%Y%m%d"),"d2":NOW.date().strftime("%Y%m%d"),
+                  "i":"d"},timeout=18,headers={"User-Agent":"R2R Markets dashboard"})
+              r.raise_for_status()
+              df=pd.read_csv(io.StringIO(r.text))
+              if not {"Date","Close"}.issubset(df.columns):
+                  raise ValueError("Stooq series unavailable")
+              df["Date"]=pd.to_datetime(df["Date"],errors="coerce")
+              df["Close"]=pd.to_numeric(df["Close"],errors="coerce")
+              data=records(df.dropna(subset=["Date","Close"]).sort_values("Date").set_index("Date")["Close"])
+              if len(data)<2:
+                  raise ValueError("Insufficient Stooq history")
+              return data
+
+          def coinbase_request(product,path,params=None):
+              r=requests.get(f"https://api.exchange.coinbase.com/products/{product}/{path}",
+                             params=params,headers=HEADERS,timeout=16)
+              r.raise_for_status()
+              return r.json()
+
+          def coinbase_candles(product,start,end,granularity):
+              rows=coinbase_request(product,"candles",{"start":start.isoformat(),
+                  "end":end.isoformat(),"granularity":granularity})
+              if not isinstance(rows,list):
+                  raise ValueError("Invalid Coinbase candle response")
+              return [(pd.Timestamp(r[0],unit="s",tz="UTC"),float(r[4]))
+                      for r in rows if isinstance(r,list) and len(r)>=5 and finite(r[4])]
+
+          def coinbase(product):
+              # Coinbase Exchange returns at most 300 candles per request.
+              # Read enough daily history for each requested period, then a current quote.
+              end=NOW
+              start=dt.datetime.combine(START,dt.time.min,tzinfo=UTC)
+              values={}
+              while start<end:
+                  stop=min(start+dt.timedelta(days=280),end)
+                  for t,p in coinbase_candles(product,start,stop,86400):
+                      values[t]=p
+                  start=stop
+                  time.sleep(.15)
+              daily=sorted(values.items())
+              if len(daily)<2:
+                  raise ValueError("Coinbase daily history unavailable")
+              intraday=[]
+              try:
+                  quote=coinbase_request(product,"ticker")
+                  ts=pd.Timestamp(quote["time"])
+                  price=float(quote["price"])
+                  since=ts.to_pydatetime().replace(hour=0,minute=0,second=0,microsecond=0)
+                  # At most 288 five-minute buckets per UTC day.
+                  try:
+                      intraday=coinbase_candles(product,since,ts.to_pydatetime(),300)
+                      intraday=[(t,p) for t,p in intraday if t<ts]
+                  except Exception:
+                      pass
+                  if finite(price):
+                      intraday.append((ts,price))
+              except Exception:
+                  pass
+              return snapshot(daily,intraday,"Coinbase","Spot USD trade" if intraday else "Daily close")
+
+          def spot_price(symbol):
+              r=requests.get(f"https://api.gold-api.com/price/{symbol}",headers=HEADERS,timeout=16)
+              r.raise_for_status()
+              q=r.json()
+              if q.get("symbol")!=symbol or not finite(q.get("price")):
+                  raise ValueError("Invalid spot quote")
+              if q.get("currency","USD")!="USD":
+                  raise ValueError("Non-USD spot quote")
+              return pd.Timestamp(q["updatedAt"]),float(q["price"])
+
+          def metal(ticker,symbol):
+              # Spot metals are never silently substituted with futures contracts.
+              # Stooq supplies daily spot history; Gold API supplies a current spot quote.
+              try:
+                  daily=stooq(ticker)
+              except Exception:
+                  daily=[]
+              try:
+                  latest,current=spot_price(symbol)
+              except Exception:
+                  latest,current=None,None
+              if latest is not None and current is not None:
+                  if daily and latest.date()>=daily[-1][0].date():
+                      return snapshot(daily,[(latest,current)],"Gold API / Stooq","Spot quote vs daily closes")
+                  if not daily:
+                      return {"price":round(current,8),"asOf":as_iso(latest),
+                              "source":"Gold API","quoteType":"Spot quote only","periods":{}}
+              if daily:
+                  return snapshot(daily,[],"Stooq","Daily spot close")
+              raise ValueError("Spot quote and history not available")
+
+          def previous_snapshot():
+              # Derive the public Pages URL from the current repository, so the
+              # new app never pulls data from the previous R2R repository.
+              try:
+                  owner,repo=os.environ["GITHUB_REPOSITORY"].split("/",1)
+                  suffix="" if repo.lower()==f"{owner.lower()}.github.io" else f"/{repo}"
+                  url=f"https://{owner.lower()}.github.io{suffix}/market-data.json"
+                  r=requests.get(url,params={"t":int(NOW.timestamp())},timeout=10)
+                  r.raise_for_status()
+                  data=r.json().get("assets",{})
+                  return {k:v for k,v in data.items() if isinstance(v,dict) and finite(v.get("price"))}
+              except Exception:
+                  # Expected on the first deployment.
+                  return {}
+
+          def spot_observations(quote,prior):
+              """Build a real intraday metal sparkline from saved spot quotes.
+              Do not manufacture historical intraday points. The first run may
+              have only the prior daily close and one spot observation.
+              """
+              if "spot quote" not in quote.get("quoteType","").lower():
+                  return quote
+              try:
+                  current_time=pd.Timestamp(quote["asOf"])
+                  if current_time.tzinfo is None:
+                      current_time=current_time.tz_localize("UTC")
+                  else:
+                      current_time=current_time.tz_convert("UTC")
+              except Exception:
+                  return quote
+              observations={}
+              for item in (prior or {}).get("observations",[]):
+                  try:
+                      stamp=pd.Timestamp(item[0])
+                      stamp=stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+                      if finite(item[1]) and current_time-pd.Timedelta(days=4)<=stamp<=current_time:
+                          observations[stamp]=float(item[1])
+                  except Exception:
+                      pass
+              observations[current_time]=float(quote["price"])
+              history=sorted(observations.items())[-200:]
+              quote["observations"]=[[as_iso(t),p] for t,p in history]
+              day=quote.get("periods",{}).get("1D")
+              if day:
+                  base=float(quote["price"])-float(day["change"])
+                  session=[p for t,p in history if t.date()==current_time.date()]
+                  updated=period_record(base,float(quote["price"]),[base]+session)
+                  if updated:
+                      quote["periods"]["1D"]=updated
+              return quote
+
+          def timestamp_rank(quote):
+              try:
+                  stamp=pd.Timestamp(quote["asOf"])
+                  if stamp.tzinfo is None:
+                      stamp=stamp.tz_localize("UTC")
+                  return stamp.timestamp()
+              except Exception:
+                  return 0
+
+          previous=previous_snapshot()
+          out={}
+          failures=[]
+          for key,ticker in TICKERS.items():
+              try:
+                  try:
+                      out[key]=yahoo(ticker)
+                  except Exception:
+                      if key in ("BTC","ETH"):
+                          out[key]=coinbase(ticker)
+                      else:
+                          out[key]=snapshot(stooq(ticker.lower()+".us"),[],"Stooq","Daily close")
+                  print(f"{key}: {out[key]['source']} ({len(out[key]['periods'])} periods)")
+              except Exception as error:
+                  failures.append(key)
+                  print(f"{key}: provider unavailable ({type(error).__name__})",file=sys.stderr)
+
+          for key,(ticker,symbol) in METALS.items():
+              try:
+                  out[key]=spot_observations(metal(ticker,symbol),previous.get(key))
+                  print(f"{key}: {out[key]['source']} ({len(out[key]['periods'])} periods)")
+              except Exception as error:
+                  failures.append(key)
+                  print(f"{key}: provider unavailable ({type(error).__name__})",file=sys.stderr)
+
+          for key,prior in previous.items():
+              if key not in set(TICKERS)|set(METALS):
+                  continue
+              if key not in out or timestamp_rank(prior)>timestamp_rank(out[key]):
+                  # Never overwrite newer genuine quotes with an older provider result.
+                  out[key]={**prior,"cached":True}
+                  if key not in failures:
+                      failures.append(key)
+          if not out:
+              raise RuntimeError("No provider returned a genuine quote, and no prior snapshot was available.")
+
+          payload={"schemaVersion":3,"updatedAt":NOW.isoformat(),"assets":out,"unavailable":failures}
+          with open("public/market-data.json","w",encoding="utf-8") as f:
+              json.dump(payload,f,separators=(",",":"),allow_nan=False)
+          print(f"Published {len(out)} quotes, {len(failures)} provider errors; no simulated prices.")
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
