@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="R2R Markets">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#101318">
+<meta name="color-scheme" content="dark light">
+<title>R2R Markets</title>
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+<link rel="icon" type="image/png" href="./apple-touch-icon.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+:root{color-scheme:dark;--bg:#101318;--panel:#191e26;--line:#2b3440;--ink:#f1f5f9;--muted:#a1aab8;--up:#6ee7b7;--down:#f87171;--hover:#202630;--warning:#eab308}
+:root[data-theme=light]{color-scheme:light;--bg:#f1f5f9;--panel:#fff;--line:#d5dce5;--ink:#17202e;--muted:#596579;--up:#087a55;--down:#b42c48;--hover:#edf2f7;--warning:#946200}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:850px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) calc(22px + env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px))}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:22px}
+h1{font-size:23px;letter-spacing:-.8px;font-weight:720;margin:0;white-space:nowrap}h1 span{color:var(--muted);font-weight:500}
+.controls{display:flex;align-items:center;gap:7px;flex-shrink:0}
+button{font:inherit;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tool{width:43px;height:43px;border:1px solid var(--line);border-radius:9px;background:var(--hover);display:grid;place-items:center;padding:0}.tool svg{width:20px;height:20px;stroke:currentColor}
+.tool:disabled{opacity:.5;cursor:wait}.tool:hover,.asset-row:hover{background:var(--hover)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--up);outline-offset:2px}
+.market-section{margin-bottom:18px}
+.section-heading{font-size:inherit;margin:0 0 7px}
+.section-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:30px;padding:0 3px;border:0;background:transparent;text-align:left;gap:6px}
+.category{font-size:12px;letter-spacing:.085em;text-transform:uppercase;color:var(--muted);font-weight:700;white-space:nowrap}
+.section-right{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;color:var(--muted)}
+.category-time{font-size:11px;line-height:1.3;font-weight:400;white-space:nowrap;text-align:right}
+.category-time.warning{color:var(--warning)}
+.section-body{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.asset+.asset{border-top:1px solid var(--line)}
+.asset-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,auto) minmax(48px,20%) 11px;gap:9px;align-items:center;width:100%;min-height:66px;padding:9px 11px;color:var(--ink);border:0;background:transparent;text-align:left}
+.asset-label{min-width:0}.symbol{font-size:16px;font-weight:730;letter-spacing:.02em;display:block}.name{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:4px}
+.quote{text-align:right;white-space:nowrap;min-width:0}.price{font-size:19px;font-weight:650;letter-spacing:-.45px;line-height:1.15}.change{font-size:11px;font-weight:650;margin-top:5px;display:flex;gap:4px;justify-content:flex-end;color:var(--muted)}
+.up{color:var(--up)}.down{color:var(--down)}.neutral{color:var(--muted)}
+.spark{width:100%;height:31px;display:block}.empty-plot{height:28px;display:grid;place-items:center;color:var(--muted);font-size:11px}
+.chev{display:inline-block;width:8px;height:8px;transform:rotate(-45deg);border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;flex:none;color:var(--muted)}
+[aria-expanded=true] .chev{transform:rotate(45deg);margin-top:-4px}.asset-row .chev{justify-self:center}
+.asset-detail{padding:7px 11px 10px;border-top:1px solid var(--line);background:var(--hover)}
+.returns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 15px}
+.return{display:grid;grid-template-columns:30px minmax(0,1fr) 38px;gap:5px;align-items:center;min-height:42px;padding:5px 0;border-bottom:1px solid color-mix(in srgb,var(--line) 80%,transparent);min-width:0}
+.return:nth-last-child(-n+2){border-bottom:0}.return-label{color:var(--muted);font-weight:700;font-size:12px;white-space:nowrap}
+.return-numbers{font-size:11px;font-weight:650;line-height:1.4;text-align:right;white-space:nowrap;min-width:0;display:flex;flex-direction:column;gap:1px}.return .spark,.return .empty-plot{height:22px}
+.full-value{display:inline}.compact-value{display:none}.detail-time{color:var(--muted);font-size:11px;text-align:right;padding:6px 0 0;overflow-wrap:anywhere}
+.notice{padding:11px 12px;margin:0 0 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--muted);font-size:13px;line-height:1.5}
+.notice.warning{border-color:color-mix(in srgb,var(--warning) 45%,var(--line));color:var(--warning)}.notice a{color:var(--up)}
+footer{margin-top:10px;color:var(--muted);font-size:11px;line-height:1.6;padding:0 3px}footer p{margin:0 0 4px}.version{text-align:center;margin-top:9px;font-size:11px;font-weight:600}
+@media(min-width:600px){main{padding:32px 20px 30px}.asset-row{grid-template-columns:minmax(0,1fr) minmax(150px,auto) 25% 13px;gap:14px;padding:10px 15px}.return{grid-template-columns:35px minmax(0,1fr) minmax(40px,25%)}.return-numbers{font-size:13px}.return-label{font-size:13px}.category,.category-time,.name,.change{font-size:13px}}
+@media(max-width:420px){main{padding-left:max(11px,env(safe-area-inset-left,0px));padding-right:max(11px,env(safe-area-inset-right,0px))}.asset-row{grid-template-columns:minmax(0,1fr) minmax(109px,auto) minmax(43px,18%) 10px;gap:6px;padding:9px 9px}.price{font-size:18px}.change{font-size:10.5px;gap:3px}.returns{gap:0 10px}.return{grid-template-columns:25px minmax(0,1fr) 31px;gap:3px}.category-time{font-size:10.5px}.return-numbers,.return-label{font-size:11px}}
+@media(max-width:350px){h1{font-size:21px}.tool{width:38px;height:38px}.controls{gap:5px}.category-time{font-size:10px;white-space:normal}.category{font-size:11px}.asset-row{grid-template-columns:minmax(0,1fr) minmax(90px,auto) 15% 9px;gap:5px;padding:8px 7px}.price{font-size:16px}.change{font-size:10px;flex-wrap:wrap;gap:0 3px}.name{font-size:10px}.return{grid-template-columns:22px minmax(0,1fr) 23px;gap:3px}.return-numbers{font-size:10px}.full-value[data-compact=true]{display:none}.compact-value{display:inline}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+<script>try{const t=localStorage.getItem('r2r-markets-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(_){}</script>
+</head>
+<body>
+<main>
+<header>
+  <h1>R2R <span>/ Markets</span></h1>
+  <div class="controls">
+    <button id="theme" class="tool" type="button" aria-label="Switch to light theme" title="Switch theme"></button>
+    <button id="refresh" class="tool" type="button" aria-label="Refresh published market prices" title="Refresh published prices"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button>
+  </div>
+</header>
+<noscript>Enable JavaScript to display market prices.</noscript>
+<div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+<div id="markets"></div>
+<footer>
+  <p>USD · 1D price change · Metals per troy ounce · All times ET</p>
+  <p id="feed-status" aria-live="polite">Loading market data…</p>
+  <p>Quotes may be delayed. Tap an asset for its price history, source and exact quote time.</p>
+  <div class="version">R2R Markets · v1.3</div>
+</footer>
+</main>
+<script>
+'use strict';
+const groups=[
+  {id:'etf',label:'ETF',assets:[{key:'VOO',name:'S&P 500 ETF'},{key:'VXUS',name:'International ETF'},{key:'SCHD',name:'Dividend ETF'},{key:'VBIL',name:'T-bill ETF'}]},
+  {id:'crypto',label:'Crypto',assets:[{key:'BTC',name:'Bitcoin'},{key:'ETH',name:'Ethereum'}]},
+  {id:'metals',label:'Precious metals',assets:[{key:'Gold',name:'Spot gold / oz'},{key:'Silver',name:'Spot silver / oz'}]}
+];
+const periods=['1D','1W','1M','3M','6M','YTD','1Y','3Y'];
+const assets=groups.flatMap(g=>g.assets);
+const $=id=>document.getElementById(id),good=n=>typeof n==='number'&&Number.isFinite(n);
+const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
+const money=n=>usd.format(n),change=n=>(n<0?'−':'+')+money(Math.abs(n)),pct=n=>(n<0?'−':'+')+Math.abs(n).toFixed(2)+'%';
+const sign=n=>n<0?'down':n>0?'up':'neutral';
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const validQuote=d=>!!d&&good(d.price)&&d.price>0;
+const validPeriod=d=>!!d&&good(d.change)&&good(d.percent)&&Array.isArray(d.points)&&d.points.filter(good).length>=2;
+const validTime=t=>typeof t==='string'&&t.length>0&&Number.isFinite(Date.parse(t));
+const CACHE='r2r-markets-snapshot-v3',GROUPS='r2r-markets-collapsed-v3';
+const openAssets=new Set(),closedGroups=new Set();
+try{const saved=JSON.parse(localStorage.getItem(GROUPS)||'[]');if(Array.isArray(saved))for(const id of saved)if(groups.some(g=>g.id===id))closedGroups.add(id)}catch(_){}
+let snapshot=null,refreshing=false,failed=false,fromCache=false,lastFetch=0;
+function timeString(t,dateOnly=false){
+  if(!validTime(t))return 'Unknown time';
+  if(dateOnly){
+    const date=t.slice(0,10);
+    return new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z'));
+  }
+  return new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/New_York'}).format(new Date(t));
+}
+function dailyOnly(d){return ['daily close','daily spot close'].includes((d?.quoteType||'').toLowerCase())}
+function quoteTime(d){return timeString(d?.asOf,dailyOnly(d))}
+function snapshotStale(){return !!snapshot&&(fromCache||failed||!validTime(snapshot.updatedAt)||Date.now()-Date.parse(snapshot.updatedAt)>90*60*1000)}
+function groupTime(g){
+  const quotes=g.assets.map(a=>snapshot?.assets?.[a.key]).filter(validQuote);
+  const withTimes=quotes.filter(d=>validTime(d.asOf)).sort((a,b)=>Date.parse(a.asOf)-Date.parse(b.asOf));
+  if(!withTimes.length)return {text:'Last updated: —',warning:!refreshing&&!!snapshot};
+  const oldest=withTimes[0];
+  const staleCrypto=g.id==='crypto'&&Date.now()-Date.parse(oldest.asOf)>2*60*60*1000;
+  const warning=snapshotStale()||quotes.length!==g.assets.length||withTimes.length!==quotes.length||quotes.some(d=>d.cached)||staleCrypto;
+  return {text:'Last updated: '+quoteTime(oldest),warning};
+}
+function spark(p,label){
+  if(!validPeriod(p))return '<span class="empty-plot" aria-label="Price history unavailable">—</span>';
+  const pts=p.points.filter(good),n=pts.length,hi=Math.max(...pts),lo=Math.min(...pts),span=hi-lo;
+  const xy=pts.map((v,i)=>(2+96*i/(n-1)).toFixed(2)+','+(span?31-26*(v-lo)/span:18).toFixed(2)).join(' ');
+  return '<svg class="spark '+sign(p.change)+'" viewBox="0 0 100 36" preserveAspectRatio="none" role="img" aria-label="'+esc(label)+'"><polyline points="'+xy+'" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
+function shortChange(n){const abs=Math.abs(n),prefix=n<0?'−$':'+$';if(abs>=1e6)return prefix+(abs/1e6).toFixed(2).replace(/\.?0+$/,'')+'m';if(abs>=1000)return prefix+(abs/1000).toFixed(2).replace(/\.?0+$/,'')+'k';return change(n)}
+function compactNumber(n){const small=Math.abs(n)>=1000;return '<span class="full-value" data-compact="'+small+'">'+change(n)+'</span>'+(small?'<span class="compact-value" title="'+esc(change(n))+'">'+shortChange(n)+'</span>':'')}
+function quote(d){
+  if(!validQuote(d))return '<div class="quote"><div class="price neutral">—</div><div class="change">Unavailable</div></div>';
+  const day=d.periods?.['1D'];
+  return '<div class="quote" title="'+esc((d.source||'Market snapshot')+' · '+quoteTime(d))+'"><div class="price">'+money(d.price)+'</div>'+
+  (validPeriod(day)?'<div class="change '+sign(day.change)+'"><span>'+change(day.change)+'</span><span>('+pct(day.percent)+')</span></div>':'<div class="change">1D N/A</div>')+'</div>';
+}
+function renderDetails(key){
+  const box=$('detail-'+key),d=snapshot?.assets?.[key];if(!box)return;
+  box.innerHTML='<div class="returns">'+periods.map(p=>{
+    const r=d?.periods?.[p];
+    if(!validPeriod(r))return '<div class="return"><span class="return-label">'+p+'</span><span class="return-numbers neutral">N/A</span><span class="empty-plot">—</span></div>';
+    return '<div class="return" aria-label="'+esc(p+' '+change(r.change)+' '+pct(r.percent))+'"><span class="return-label">'+p+'</span><span class="return-numbers '+sign(r.change)+'">'+compactNumber(r.change)+'<span>'+pct(r.percent)+'</span></span>'+spark(r,key+' '+p+' history')+'</div>';
+  }).join('')+'</div>'+
+  (validQuote(d)?'<div class="detail-time">'+esc((d.source||'Market snapshot')+' · '+quoteTime(d)+(dailyOnly(d)?' (daily close)':' ET')+(d.cached?' · Cached':''))+(d.quoteType&&!dailyOnly(d)?' · '+esc(d.quoteType):'')+'</div>':'');
+}
+function saveGroups(){try{localStorage.setItem(GROUPS,JSON.stringify([...closedGroups]))}catch(_){}}
+function layout(){
+  const feed=snapshot?.assets||{},focusId=document.activeElement?.id;
+  $('markets').innerHTML=groups.map(g=>{
+    const last=groupTime(g),closed=closedGroups.has(g.id);
+    return '<section class="market-section"><h2 class="section-heading"><button id="toggle-'+g.id+'" class="section-toggle" type="button" aria-expanded="'+!closed+'" aria-controls="group-'+g.id+'" data-group="'+g.id+'"><span class="category">'+g.label+'</span><span class="section-right"><span class="category-time'+(last.warning?' warning':'')+'">'+esc(last.text)+'</span><i class="chev" aria-hidden="true"></i></span></button></h2>'+
+    '<div class="section-body" id="group-'+g.id+'" '+(closed?'hidden':'')+'>'+g.assets.map(a=>{
+      const d=feed[a.key],open=openAssets.has(a.key);
+      return '<article class="asset"><button id="toggle-'+a.key+'" class="asset-row" type="button" aria-expanded="'+open+'" aria-controls="detail-'+a.key+'" data-asset="'+a.key+'" aria-label="'+(open?'Collapse ':'Expand ')+a.key+' price history"><div class="asset-label"><span class="symbol">'+a.key+'</span><span class="name">'+esc(a.name)+'</span></div>'+quote(d)+spark(d?.periods?.['1D'],a.key+' one-day price trend')+'<i class="chev" aria-hidden="true"></i></button><div class="asset-detail" id="detail-'+a.key+'" '+(open?'':'hidden')+'></div></article>';
+    }).join('')+'</div></section>';
+  }).join('');
+  for(const b of document.querySelectorAll('[data-group]'))b.addEventListener('click',()=>{
+    const id=b.dataset.group,open=b.getAttribute('aria-expanded')==='true';b.setAttribute('aria-expanded',String(!open));$('group-'+id).hidden=open;if(open)closedGroups.add(id);else closedGroups.delete(id);saveGroups();
+  });
+  for(const b of document.querySelectorAll('[data-asset]'))b.addEventListener('click',()=>{
+    const key=b.dataset.asset,open=b.getAttribute('aria-expanded')==='true';b.setAttribute('aria-expanded',String(!open));b.setAttribute('aria-label',(open?'Expand ':'Collapse ')+key+' price history');$('detail-'+key).hidden=open;
+    if(open){openAssets.delete(key);$('detail-'+key).replaceChildren()}else{openAssets.add(key);renderDetails(key)}
+  });
+  for(const key of openAssets)renderDetails(key);
+  if(focusId?.startsWith('toggle-'))$(focusId)?.focus({preventScroll:true});
+}
+function setThemeIcon(){
+  const dark=document.documentElement.dataset.theme==='dark';
+  $('theme').innerHTML=dark?'<svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" aria-hidden="true"><path d="M20 15.1A8.7 8.7 0 0 1 8.9 4a8.7 8.7 0 1 0 11.1 11.1Z"/></svg>';
+  $('theme').setAttribute('aria-label',dark?'Switch to light theme':'Switch to dark theme');
+  document.querySelector('meta[name="theme-color"]').content=dark?'#101318':'#f1f5f9';
+}
+function renderStatus(){
+  const count=assets.filter(a=>validQuote(snapshot?.assets?.[a.key])).length;
+  const cached=assets.filter(a=>snapshot?.assets?.[a.key]?.cached).length;
+  const notice=$('notice'),stale=snapshotStale();
+  $('feed-status').textContent=refreshing?'Checking for new data…':count?'Feed '+(stale?'last available: ':'updated: ')+timeString(snapshot.updatedAt)+' ET'+(count<8?' · '+count+'/8 available':''):'Feed not available yet';
+  notice.classList.toggle('warning',!refreshing&&(!count||stale||cached||count<8));
+  if(!count&&!refreshing){notice.hidden=false;notice.textContent='Market data unavailable. The GitHub Actions workflow must publish market-data.json first. No prices or charts are simulated.'}
+  else if(count&&!refreshing&&(stale||cached||count<8)){notice.hidden=false;notice.textContent='Some quotes are cached, delayed or unavailable. Check the category timestamps; tap an asset for its source and exact quote time.'}
+  else notice.hidden=true;
+}
+function validSnapshot(s){return !!s&&s.assets&&typeof s.assets==='object'&&validTime(s.updatedAt)&&assets.some(a=>validQuote(s.assets[a.key]))}
+function mergeSnapshot(next){
+  const merged={...next,assets:{...next.assets}};
+  for(const a of assets){
+    const old=snapshot?.assets?.[a.key],fresh=merged.assets[a.key];
+    if(validQuote(old)&&(!validQuote(fresh)||(validTime(old.asOf)&&validTime(fresh.asOf)&&Date.parse(old.asOf)>Date.parse(fresh.asOf))))merged.assets[a.key]={...old,cached:true};
+  }
+  return merged;
+}
+async function load(){
+  if(refreshing)return;refreshing=true;lastFetch=Date.now();$('refresh').disabled=true;renderStatus();
+  try{
+    const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),12000);
+    try{
+      const res=await fetch('./market-data.json?t='+Date.now(),{cache:'no-store',signal:ctrl.signal});
+      if(!res.ok)throw new Error('Market snapshot unavailable');const data=await res.json();
+      if(!validSnapshot(data))throw new Error('Invalid or empty market snapshot');
+      snapshot=mergeSnapshot(data);fromCache=false;failed=false;
+      try{localStorage.setItem(CACHE,JSON.stringify(snapshot))}catch(_){}
+    }finally{clearTimeout(timer)}
+  }catch(_){failed=true}
+  finally{refreshing=false;$('refresh').disabled=false;layout();renderStatus()}
+}
+try{const saved=JSON.parse(localStorage.getItem(CACHE)||'null');if(validSnapshot(saved)){snapshot=saved;fromCache=true}}catch(_){}
+$('theme').addEventListener('click',()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme;try{localStorage.setItem('r2r-markets-theme',theme)}catch(_){}setThemeIcon()});
+$('refresh').addEventListener('click',load);
+setThemeIcon();layout();renderStatus();load();
+setInterval(()=>{if(!document.hidden)load()},5*60*1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastFetch>30000)load()});
+window.addEventListener('pageshow',e=>{if(e.persisted)load()});
+window.addEventListener('online',load);
+</script>
+</body>
+</html>
