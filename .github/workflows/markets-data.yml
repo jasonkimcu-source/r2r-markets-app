@@ -1,4 +1,4 @@
-# R2R Markets v1.3
+# R2R Markets v1.3.1 — spot metal history + matched icons
 # Save at .github/workflows/markets-data.yml in the new repository.
 # Settings > Pages > Build and deployment > Source: GitHub Actions.
 # Upload index.html, apple-touch-icon.png, icon-192.png, icon-512.png,
@@ -30,7 +30,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -41,6 +41,100 @@ jobs:
           python-version: "3.12"
       - name: Install market data tools
         run: python -m pip install --disable-pip-version-check "yfinance>=0.2.54,<2" "pandas>=2,<4" "requests>=2,<3"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Collect Dukascopy spot-metal history
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          # Kept independent of the ETF/crypto collector. A history-provider outage
+          # cannot prevent the other quotes or the Gold API spot prices from publishing.
+          npm install --prefix "$RUNNER_TEMP/r2r-duka" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund dukascopy-node@1.52.0
+          node <<'JS'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const {getHistoricalRates} = require(path.join(process.env.RUNNER_TEMP, 'r2r-duka', 'node_modules', 'dukascopy-node'));
+          const DAY = 86400000, HOUR = 3600000, now = Date.now();
+          const today = Math.floor(now/DAY)*DAY, start = today-1500*DAY;
+          const through = Math.floor(now/HOUR)*HOUR;
+          const instruments = {Gold:'xauusd', Silver:'xagusd'};
+          const iso = t => new Date(t).toISOString();
+          const valid = p => typeof p==='number' && Number.isFinite(p) && p>0;
+          const parse = x => typeof x==='number'?x:Date.parse(x);
+          const rows = new Map();
+
+          async function previous() {
+            try {
+              const [owner,repo] = process.env.GITHUB_REPOSITORY.split('/');
+              const suffix = repo.toLowerCase()===owner.toLowerCase()+'.github.io'?'':'/'+repo;
+              const response = await fetch('https://'+owner.toLowerCase()+'.github.io'+suffix+'/market-data.json?t='+now, {signal:AbortSignal.timeout(10000), cache:'no-store'});
+              if (!response.ok) throw new Error('HTTP '+response.status);
+              const data = await response.json();
+              if (!data.assets || typeof data.assets!=='object') throw new Error('Invalid snapshot');
+              fs.writeFileSync('.r2r-previous.json', JSON.stringify(data));
+              return data.assets;
+            } catch(e) {
+              console.log('Prior snapshot not available: '+e.message);
+              return {};
+            }
+          }
+          function cachedDaily(prior) {
+            const map = new Map();
+            if (prior?.metalHistory?.provider==='Dukascopy' && Array.isArray(prior.metalHistory.daily)) {
+              for(const row of prior.metalHistory.daily) {
+                if (!Array.isArray(row) || row.length!==2) continue;
+                const t=parse(row[0]),p=row[1];
+                if (Number.isFinite(t)&&t>=start&&t<today&&valid(p)) map.set(Math.floor(t/DAY)*DAY,p);
+              }
+            }
+            return map;
+          }
+          async function candles(instrument, timeframe, from, to) {
+            if (from>=to) return [];
+            const result = await getHistoricalRates({
+              instrument, dates:{from:new Date(from),to:new Date(to)}, timeframe,
+              format:'json', priceType:'bid', volumes:false,
+              ignoreFlats:true, batchSize:3, pauseBetweenBatchesMs:1200,
+              retryCount:1, pauseBetweenRetriesMs:500, failAfterRetryCount:false
+            });
+            if (!Array.isArray(result)) throw new Error('Unexpected candle response');
+            const unique=new Map();
+            for(const row of result){
+              const t=parse(row.timestamp),p=row.close;
+              if(Number.isFinite(t)&&t>=from&&t<to&&valid(p)) unique.set(t,p);
+            }
+            return [...unique].sort((a,b)=>a[0]-b[0]);
+          }
+          (async()=>{
+            const prior=await previous();
+            for(const [key,instrument] of Object.entries(instruments)){
+              const daily=cachedDaily(prior[key]);
+              const old=[...daily.keys()].sort((a,b)=>a-b);
+              // Backfill all 4+ years when necessary, then only overlap the last
+              // 10 days on later runs. No synthetic observations are added.
+              const covered=old.length>=800 && old[0]<=start+10*DAY;
+              const from=covered?Math.max(start,old.at(-1)-10*DAY):start;
+              try {
+                for(const [t,p] of await candles(instrument,'d1',from,today)){
+                  daily.set(Math.floor(t/DAY)*DAY,p);
+                }
+              }catch(e){console.warn(key+' daily Dukascopy failed: '+e.message)}
+              let hourly=[];
+              try{
+                // Fetch completed hourly candles from the last seven days.
+                hourly=await candles(instrument,'h1',today-7*DAY,through);
+              }catch(e){console.warn(key+' hourly Dukascopy failed: '+e.message)}
+              const data={
+                daily:[...daily].sort((a,b)=>a[0]-b[0]).map(([t,p])=>[iso(t).slice(0,10),p]),
+                hourly:hourly.map(([t,p])=>[iso(t),p])
+              };
+              rows.set(instrument,data);
+              fs.writeFileSync('.r2r-duka.json',JSON.stringify(Object.fromEntries(rows)));
+              console.log(key+': '+data.daily.length+' daily and '+data.hourly.length+' hourly spot bid observations');
+            }
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          JS
       - name: Collect market snapshots
         run: |
           mkdir -p public
@@ -225,30 +319,147 @@ jobs:
                   raise ValueError("Non-USD spot quote")
               return pd.Timestamp(q["updatedAt"]),float(q["price"])
 
-          def metal(ticker,symbol):
-              # Spot metals are never silently substituted with futures contracts.
-              # Stooq supplies daily spot history; Gold API supplies a current spot quote.
+          def utc_timestamp(value):
+              stamp=pd.Timestamp(value)
+              if pd.isna(stamp):
+                  raise ValueError("Invalid time")
+              return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+          def load_duka():
               try:
-                  daily=stooq(ticker)
+                  with open(".r2r-duka.json",encoding="utf-8") as f:
+                      result=json.load(f)
+                  return result if isinstance(result,dict) else {}
               except Exception:
-                  daily=[]
+                  return {}
+
+          def parse_metal_rows(rows):
+              values={}
+              for row in rows if isinstance(rows,list) else []:
+                  try:
+                      stamp,p=utc_timestamp(row[0]),float(row[1])
+                      if finite(p) and stamp<=pd.Timestamp(NOW):
+                          values[stamp]=p
+                  except Exception:
+                      pass
+              return sorted(values.items())
+
+          def duka_history(ticker,prior):
+              entry=DUKA.get(ticker,{})
+              if not isinstance(entry,dict):
+                  entry={}
+              old=(prior or {}).get("metalHistory",{})
+              if not isinstance(old,dict):
+                  old={}
+              # Preserve only genuine Dukascopy history from the last successful run.
+              old_rows=old.get("daily",[]) if old.get("provider")=="Dukascopy" else []
+              merged={}
+              for d,p in parse_metal_rows(old_rows)+parse_metal_rows(entry.get("daily",[])):
+                  if START<=d.date()<NOW.date():
+                      merged[d.normalize()]=p
+              daily=sorted(merged.items())
+              # The package timestamps candles by their start. A completed hourly close
+              # becomes known at the end of that hour, not at the start.
+              hourly=[(t+pd.Timedelta(hours=1),p) for t,p in parse_metal_rows(entry.get("hourly",[]))
+                      if t+pd.Timedelta(hours=1)<=pd.Timestamp(NOW)]
+              return daily,hourly
+
+          def spot_observations(prior,quote_time,price):
+              # Always preserve real previous spot samples; never invent a baseline.
+              points={}
+              for t,p in parse_metal_rows((prior or {}).get("observations",[])):
+                  if quote_time-pd.Timedelta(days=4)<=t<=quote_time:
+                      points[t]=p
+              points[quote_time]=price
+              return sorted(points.items())[-200:]
+
+          def metal(ticker,symbol,prior=None):
+              """Use Gold API for current USD/oz, Dukascopy spot BID closes for history.
+                 Stooq remains the independent historical fallback. Do not use futures."""
+              duka_daily,hourly=duka_history(ticker,prior)
+              daily=duka_daily
+              history_source="Dukascopy spot bid"
+              # A historical feed should not be treated as available on a single quote or
+              # if its last close is unexpectedly old; weekends/holidays are tolerated.
+              if len(daily)<2 or (NOW.date()-daily[-1][0].date()).days>10:
+                  try:
+                      fallback=stooq(ticker)
+                      if len(fallback)>=2 and (not daily or fallback[-1][0].date()>=daily[-1][0].date()):
+                          daily=[(utc_timestamp(t),p) for t,p in fallback]
+                          history_source="Stooq spot"
+                  except Exception as error:
+                      print(f"{symbol}: Stooq history unavailable ({type(error).__name__}: {str(error)[:180]})",file=sys.stderr)
+              # If the daily endpoint fails but genuine hourly candles exist,
+              # use the last completed hourly bid on prior UTC dates. Identify
+              # it as hourly-observation history rather than an official close.
+              if len(daily)<2 or (NOW.date()-daily[-1][0].date()).days>10:
+                  per_day={}
+                  for t,p in hourly:
+                      bar_date=(t-pd.Timedelta(hours=1)).date()
+                      if bar_date<NOW.date():
+                          per_day[bar_date]=p
+                  if len(per_day)>=2:
+                      if history_source=="Dukascopy spot bid":
+                          combined={t.date():p for t,p in daily}
+                          for date,p in per_day.items():
+                              combined.setdefault(date,p)
+                          daily=[(utc_timestamp(date),p) for date,p in sorted(combined.items())]
+                      else:
+                          daily=[(utc_timestamp(date),p) for date,p in sorted(per_day.items())]
+                      history_source="Dukascopy hourly bid observations"
+              daily=[(t,p) for t,p in daily if START<=t.date()<=NOW.date()]
               try:
-                  latest,current=spot_price(symbol)
-              except Exception:
+                  stamp,price=spot_price(symbol)
+                  latest,current=utc_timestamp(stamp),float(price)
+                  if latest>pd.Timestamp(NOW)+pd.Timedelta(minutes=5):
+                      raise ValueError("Spot timestamp is in the future")
+              except Exception as error:
                   latest,current=None,None
-              if latest is not None and current is not None:
-                  if daily and latest.date()>=daily[-1][0].date():
-                      return snapshot(daily,[(latest,current)],"Gold API / Stooq","Spot quote vs daily closes")
-                  if not daily:
-                      return {"price":round(current,8),"asOf":as_iso(latest),
-                              "source":"Gold API","quoteType":"Spot quote only","periods":{}}
-              if daily:
-                  return snapshot(daily,[],"Stooq","Daily spot close")
-              raise ValueError("Spot quote and history not available")
+                  print(f"{symbol}: Gold API quote unavailable ({type(error).__name__}: {str(error)[:180]})",file=sys.stderr)
+              # A current Gold API spot quote remains authoritative when available.
+              if latest is not None:
+                  observed=spot_observations(prior,latest,current)
+                  # Completed candle closes and actual earlier Gold API samples only.
+                  intraday={t:p for t,p in hourly if t<=latest}
+                  intraday.update(dict(observed))
+                  aligned=[(t,p) for t,p in daily if t.date()<latest.date()]
+                  if aligned:
+                      label=f"Gold API / {history_source}"
+                      if hourly and not history_source.startswith("Dukascopy"):
+                          label+=" / Dukascopy intraday"
+                      quote=snapshot(aligned,sorted(intraday.items()),label,"Spot quote vs historical spot closes")
+                      # Do not portray an old closing observation as a recent 1D baseline.
+                      if (latest.date()-aligned[-1][0].date()).days>10:
+                          quote["periods"].pop("1D",None)
+                  else:
+                      quote={"price":round(current,8),"asOf":as_iso(latest),
+                             "source":"Gold API","quoteType":"Spot quote only","periods":{}}
+                  quote["observations"]=[[as_iso(t),p] for t,p in observed]
+              elif hourly and (not daily or hourly[-1][0].date()>=daily[-1][0].date()):
+                  source="Dukascopy spot bid" if not daily or history_source.startswith("Dukascopy") else f"Dukascopy spot bid / {history_source}"
+                  quote=snapshot(daily,hourly,source,"Completed hourly bid close")
+                  if not daily or (hourly[-1][0].date()-daily[-1][0].date()).days>10:
+                      quote["periods"].pop("1D",None)
+              elif daily:
+                  quote=snapshot(daily,[],history_source,"Daily spot close")
+              else:
+                  raise ValueError("Spot quote and history not available")
+              # Save daily observations for incremental updates. This is price history,
+              # not portfolio information; no credentials or account data are included.
+              if duka_daily:
+                  quote["metalHistory"]={"provider":"Dukascopy","daily":[[t.date().isoformat(),p] for t,p in duka_daily]}
+              return quote
 
           def previous_snapshot():
               # Derive the public Pages URL from the current repository, so the
               # new app never pulls data from the previous R2R repository.
+              try:
+                  with open(".r2r-previous.json",encoding="utf-8") as f:
+                      data=json.load(f).get("assets",{})
+                  if isinstance(data,dict):
+                      return {k:v for k,v in data.items() if isinstance(v,dict) and finite(v.get("price"))}
+              except Exception:
+                  pass
               try:
                   owner,repo=os.environ["GITHUB_REPOSITORY"].split("/",1)
                   suffix="" if repo.lower()==f"{owner.lower()}.github.io" else f"/{repo}"
@@ -261,42 +472,6 @@ jobs:
                   # Expected on the first deployment.
                   return {}
 
-          def spot_observations(quote,prior):
-              """Build a real intraday metal sparkline from saved spot quotes.
-              Do not manufacture historical intraday points. The first run may
-              have only the prior daily close and one spot observation.
-              """
-              if "spot quote" not in quote.get("quoteType","").lower():
-                  return quote
-              try:
-                  current_time=pd.Timestamp(quote["asOf"])
-                  if current_time.tzinfo is None:
-                      current_time=current_time.tz_localize("UTC")
-                  else:
-                      current_time=current_time.tz_convert("UTC")
-              except Exception:
-                  return quote
-              observations={}
-              for item in (prior or {}).get("observations",[]):
-                  try:
-                      stamp=pd.Timestamp(item[0])
-                      stamp=stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-                      if finite(item[1]) and current_time-pd.Timedelta(days=4)<=stamp<=current_time:
-                          observations[stamp]=float(item[1])
-                  except Exception:
-                      pass
-              observations[current_time]=float(quote["price"])
-              history=sorted(observations.items())[-200:]
-              quote["observations"]=[[as_iso(t),p] for t,p in history]
-              day=quote.get("periods",{}).get("1D")
-              if day:
-                  base=float(quote["price"])-float(day["change"])
-                  session=[p for t,p in history if t.date()==current_time.date()]
-                  updated=period_record(base,float(quote["price"]),[base]+session)
-                  if updated:
-                      quote["periods"]["1D"]=updated
-              return quote
-
           def timestamp_rank(quote):
               try:
                   stamp=pd.Timestamp(quote["asOf"])
@@ -307,6 +482,7 @@ jobs:
                   return 0
 
           previous=previous_snapshot()
+          DUKA=load_duka()
           out={}
           failures=[]
           for key,ticker in TICKERS.items():
@@ -325,8 +501,11 @@ jobs:
 
           for key,(ticker,symbol) in METALS.items():
               try:
-                  out[key]=spot_observations(metal(ticker,symbol),previous.get(key))
+                  out[key]=metal(ticker,symbol,previous.get(key))
                   print(f"{key}: {out[key]['source']} ({len(out[key]['periods'])} periods)")
+                  missing=[p for p in ("1D","1W","1M","3M","6M","YTD","1Y","3Y") if p not in out[key]["periods"]]
+                  if missing:
+                      print(f"{key}: history still incomplete: {', '.join(missing)}",file=sys.stderr)
               except Exception as error:
                   failures.append(key)
                   print(f"{key}: provider unavailable ({type(error).__name__})",file=sys.stderr)
